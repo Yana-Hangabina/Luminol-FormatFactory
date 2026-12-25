@@ -1,115 +1,93 @@
-# Luminol Format Factory（LUMIX DC-S5 机内格式工厂插件 `fmtfac.s5p`）
+# Luminol Live Photo（LUMIX DC-S5 机内实况照片插件 `liveph.s5p`）
 
-面向 **[Luminol](https://github.com/LumiMod/Luminol)** 插件生态的 **Panasonic LUMIX DC-S5（一代 / `MC801` / 官方 V2.90 基线）** 机内流式格式转换与实况照片插件。
+面向 **[Luminol](https://github.com/LumiMod/Luminol)** 插件生态的 **Panasonic LUMIX DC-S5（一代 / `MC801` / 官方 V2.90 基线）** 机内实况照片插件。
 
-无需电脑转码，全部转换均以 **O(1) 常数内存流式读写** 运行在相机后台线程，完整保留原厂 `DCIM/` 文件不覆盖，转换结果独立输出到 SD 卡根目录的 `HEIC/`、`S5M2/` 与 `LIVE/` 文件夹，拔卡即 100% 恢复原厂状态。
+本仓库 fork 自 [shejicat/Luminol-FormatFactory](https://github.com/shejicat/Luminol-FormatFactory)。原版 `fmtfac.s5p` 的 **HSP → HEIF**、**RW2 → S5M2** 等格式转换原样保留，实况照片（Live Photo）一条流程重写为 **`liveph.s5p`**：
 
-> **致谢与上游项目**
-> - 插件底座、Hook 引擎、16 MiB 托管动态堆、原生目录枚举 `dir_list` 与 OpenVG UI 框架：[LumiMod/Luminol](https://github.com/LumiMod/Luminol)
-> - 感谢 Luminol 维护团队在底层架构与多核并发方面的评审建议与持续演进。
+- 按住红色录制键录 3 秒后 **不需要回放、不需要按「保存帧画面」**：用相机自己的视频硬件解码接口直接解出**视频第 0 帧**，压成 2880×1920 JPEG 封面；
+- **苹果 / 安卓的照片格式可以分别选择** HEIC 或 JPG（默认 苹果 HEIC、安卓 JPG）；
+- **拍完自动合成**，或先攒着 **稍后批量合成**；
+- 合成中继续拍照 / 再录一条实况 / 关掉实况录普通视频都行：当前合成自动让路（清掉半成品并重排），录完再重试；
+- 双平台合成从约 80 秒降到约 42–48 秒。
+
+> **致谢**：底座、Hook 引擎、16 MiB 托管动态堆、`dir_list` 与 OpenVG UI 框架来自 [LumiMod/Luminol](https://github.com/LumiMod/Luminol)；格式转换与实况照片的最早实现来自 [shejicat](https://github.com/shejicat/Luminol-FormatFactory)。
 
 ---
 
 ## ⚠️ 兼容性与安全须知
 
-1. **适用机型与固件**：仅限 **Panasonic LUMIX DC-S5（一代，型号代码 `MC801`）**，且已刷入基于官方 **V2.90** 的 Luminol 运行时（建议 `LumiMod/Luminol` `191accc` 或更新版本，以完整支持 `api->dir_list` 与 `api->heap_alloc`）。**严禁**用于 S5II / S5IIX 或其他固件版本。
-2. **零破坏原片**：插件不会修改或删除相机 `DCIM/` 中的原始 `.HSP` / `.RW2` / `.MOV` / `.MP4` / `.JPG`，所有生成文件均写入独立的 `\HEIC\`、`\S5M2\`、`\LIVE\` 目录。
-3. **可逆卸载**：从卡槽 1 SD 卡的 `\MODS\LIST.TXT` 移除 `fmtfac.s5p` 或删除 `\MODS\fmtfac.s5p` 即可完全恢复原厂行为。
+1. **仅限 Panasonic LUMIX DC-S5（一代，`MC801`）** + 基于官方 **V2.90** 的 Luminol 运行时。
+2. **不改原片**：不修改、不删除 `DCIM\` 中的 `.HSP` / `.RW2` / `.MOV` / `.JPG`，转换结果写到 SD 卡根目录的 `LIVE\`、`HEIC\`、`S5M2\`（中间文件在 `LTMP\`）。
+3. **可逆**：从卡槽 1 SD 卡的 `MODS\LIST.TXT` 去掉 `liveph.s5p` 一行（或删除文件）即可回到原厂行为。
+4. 本项目以 **GPL-3.0** 开源，与 Panasonic 无任何官方关联。
 
 ---
 
-## 一、核心功能一览
+## 一、核心功能
 
-### 1. HLG 照片 `.HSP` → 标准 10-bit HEIF（`.HIF` / `.HEIC`）
-- **O(1) 流式 Annex-B HEVC 无损重封装**，零重编码、零画质损失。
-- 完整保留 **BT.2020 / HLG `nclx` 色彩信息**、SPS / `hvcC` 与自包含 EXIF。
-- 默认输出 `.HIF`（FAT32 / exFAT 全兼容），支持在菜单切换为 `.HEIC`（exFAT 自动生效，FAT32 自动回退 `.HIF`）。
+### 1. 机内实况照片（3 秒 → Apple Live Photo / Android Motion Photo）
 
-### 2. DC-S5 `.RW2` → DC-S5M2 `.RW2`（RawFormat 6 → 8）
-- **2-Pass O(1) 流式转码**（仅占 2 行 Bayer 缓冲，无需 48 MB 整帧内存），让 Lightroom / 手机修图软件直接按 S5M2 色彩配置识别 S5 RAW。
-- 完整移植拍摄 EXIF / IFD0 与 MakerNote，RAW+JPG 拍摄时自动复用相机直出的高清 `.JPG` 作为 `PREVIEW_FULL` 预览图。
-- 自动检测 HLG / HSP 格调并弹窗提示曝光差异。
+- **3 秒限录**：`Luminol → 格式工厂 → 功能开关 → 实况3秒模式`（也可在取景界面短按 Fn1 开关，本次开机有效）打开后，按红色录制键自动录 3 秒停止（沿用原版对 0x068263CE 的 hook）。
+- **首帧封面（headless）**：录完自动调用相机自身的视频硬件解码链路（异步 `0x065C6316`，视频 FBDC `0x8AB1` → 10-bit `0x0A31` 8+2 split-plane），正确 10→8 bit 取整后由插件内嵌的纯整数 baseline JPEG 编码器（`plugins/liveph_inc/jpeg_sw_impl.h`，无堆、无浮点）压成 2880×1920 JPEG。**不再回放存帧**，也不需要模拟按键。
+  - `实况工坊 → 自动取第一帧做封面` 可关；关掉后回到老流程：手动「选择视频 + 对应封面JPG → 开始合成实况」。
+- **平台与格式**（均为菜单项，可持久化）：
+  - **目标设备格式**：苹果 iOS / 安卓通用 / iOS+安卓双输出（默认双输出）。
+  - **苹果照片格式**：`HEIC`（默认；把视频首帧的 HEVC IDR 无损重封装进 HEIF，2880×1920 10-bit）/ `JPG`（用上面解出的封面 + 配对 MOV）。
+  - **安卓照片格式**：`JPG`（默认，`MVIMG_xxxx.MP.JPG`）/ `HEIC`（`MVIMG_xxxx.MP.HEIC`，同样用视频首帧 HEVC）。部分手机相册（如小米）只认 JPG，按需选。
+  - 输出在 `LIVE\`：iOS 为 `Lxxxxxxx.HEIC|JPG` + `Lxxxxxxx.MOV` 配对（ContentIdentifier 一致）；安卓为单文件 Motion Photo（GCamera XMP / ColorOS 兼容）。
+- **合成时机**（需「自动取第一帧做封面」开启后才可改）：`拍完自动合成`（默认）或 `稍后批量合成`。
+  - 稍后：录完先把 6.14 MB 的 10-bit 首帧帧存到 `LTMP\<stem>.FR1` 并把任务记到插件 KV（跨重启），之后在 `实况工坊 → 批量合成实况` 一次处理。
+- **合成中继续拍**：合成期间按快门拍照、按红键再录一条实况、或关掉实况直接录普通视频都可以。录像/拍照的 DCIM 写入一打开，当前合成会立刻中止 → 删除半成品 → 同一任务重新排队（不计失败）；录像结束后自动从头重试。不会产生坏的 MVIMG，也不会报「实况失败」。
+- **合成速度**：直接写 `LIVE\`（省掉一次整拷）、源视频读一次进内存（DRAM）供两个平台共用、192 KB 大块拷贝；双平台合成约 42–48 秒（原约 80 秒）。
 
-### 3. 机内实况照片（Live Photo / Motion Photo，零视频重编码）
-- **多平台格式支持**（菜单可选）：
-  - **苹果 iOS Live Photo**：输出配对 `.JPG` + `.MOV`（原视频零位移追加小 `mdat` + UUID + `still-image-time` 元数据，隔空投送 / 导入 iPhone 相册直接识别播放）。
-  - **安卓通用 / 小红书 Motion Photo**：单文件 `.JPG`（标准 Google Motion Photo v2 + 小红书 + **OPPO / 一加 ColorOS 16** `oplus_8388608` + 剥离 `udta` 伪 `FF D9` + FastStart `ftyp→moov(lpex)→mdat` 重排 + `stco/co64` 偏移校准，实测索尼、OPPO、一加、小米手机均可原生识别动态照片）。
-  - **iOS + 安卓双输出**：一次合成同时生成双平台文件。
-- **3 秒智能限录**：开启实况模式后按红色录制键立即开录，原生限制 3 秒自动停止（Hook `0x068263CE`，与 `v_patch.s5p` 零冲突）。
-- **多段连拍 + EXIF 时间戳唯一锁定配对**：
-  - 支持连续拍摄最多 **8 段** 实况视频不丢失；
-  - 合成期间继续按红键拍下一段时，后台 SD I/O 自动在字节偏移处暂停让路，录完 3 秒后原地无损续传，绝不中断或失败；
-  - 在回放界面点「保存帧画面」时，自动读取该 `.JPG` 的 EXIF `DateTimeOriginal` 与待选视频精确比对（`≤ 4 秒` 唯一锁定）：**绝不张冠李戴**，旧视频保存帧自动安全忽略不串台。
-- **三阶段简洁左边缘引导 & 紧凑进度条**：
-  - 拍完待选帧时左边缘依次提示：`请按回放键` → `请按播放键` → `选帧后保存`（误切到非待选视频时橙色提示 `切回待选段`）；
-  - 左侧竖向紧凑进度条（`y=138..410`）完全避开左下角麦克风与底部曝光参数条：**黄色 = 处理中**、**绿色 = 完成**（区分「转换完成」与「扫描完成」）、**红色 = 失败**。
+### 2. Format Factory 原有转换（保留）
 
-### 4. 「实况工坊」与「图片工坊」
-- **实况工坊**：
-  - 开机进入即通过原生 `api->dir_list()` 自动扫描 SD 卡视频与照片，无需先回放或手动点扫描；
-  - 切换视频时自动按时间戳锁定带出**该视频专属的对应封面**（保存多张可在其中切换；无封面时提示「无封面(请回放存帧)」，点击直接关闭菜单跳转回放）；
-  - 菜单下方空白区提供 **并排 208×136 双大图彩色预览**（左侧视频预览、右侧封面预览；无封面显示灰色占位提示），切换选项卡 0ms 即时消失无残留。
-- **图片工坊**：
-  - 支持一键 **「补转全部未转图片」**（自动扫描 `DCIM\###_PANA` 中所有 `.HSP` 与 `.RW2`，跳过 `HEIC/` 与 `S5M2/` 中已存在输出的文件，批量后台转码）；
-  - 同时支持单独补转最新一张 HSP / RW2。
+- **HLG 照片 `.HSP` → 标准 10-bit HEIF**（`.HIF` / `.HEIC`）：O(1) 流式无损 HEVC 重封装，保留 BT.2020 / HLG。
+- **DC-S5 `.RW2` → DC-S5M2 `.RW2`**：2-Pass 流式转码（不占整帧内存），移植 EXIF / MakerNote；RAW+JPG 时复用相机 JPG 做预览。
+- **图片工坊 → 补转全部未转图片**：一次把卡上未转的 `.HSP` / `.RW2` 批量转完。
+
+### 3. 菜单（Luminol → 格式工厂）
+
+- **功能开关**：HSP 自动转 HEIF、HEIF 输出后缀、RW2 自动转 S5M2、S5M2 预览策略、实况3秒模式（本次开机）、暂停后台队列
+- **实况工坊**：选择视频文件、对应封面JPG、目标设备格式、开始合成实况、自动取第一帧做封面、苹果照片格式、安卓照片格式、合成时机、批量合成实况、清空队列与缓存
+- **图片工坊** / **运行状态** 同原版
 
 ---
 
-## 二、快速安装（普通用户）
+## 二、快速安装
 
-1. 确保相机卡槽 1 的 SD 卡已安装最新版 **[LumiMod/Luminol](https://github.com/LumiMod/Luminol)** 运行时（`S5_DK.BIN` 建议基于 `191accc` 或更新版本）。
-2. 下载本仓库 [`release/fmtfac.s5p`](release/fmtfac.s5p)（可对照 [`release/SHA256SUMS.txt`](release/SHA256SUMS.txt) 校验完整性），复制到 SD 卡的 `\MODS\fmtfac.s5p`（严格保持 8.3 文件名）。
-3. 用纯文本编辑器打开 SD 卡的 `\MODS\LIST.TXT`，新增一行：
-   ```text
-   fmtfac.s5p
-   ```
-4. 安全弹出 SD 卡，插回相机 **卡槽 1** 开机，进入 **菜单 → 扳手(设置) → 其他 → Luminol →「格式工厂」** 即可使用。
-
-> **关于「实况工坊」菜单内 208×136 双大图预览**：
-> 当前 Luminol 主线默认在打开菜单面板时隐藏插件 HUD（上游团队正在规划官方的分层菜单 HUD ABI）。
-> - 使用上游原版 `S5_DK.BIN` 时，本插件的**全部转码、自动扫描、EXIF 锁定实况合成、回放选帧引导与取景器进度条均 100% 正常工作**，仅「实况工坊」菜单内的并排双预览卡片不会显示。
-> - 如果希望立刻在菜单内看到并排 208×136 双大图预览，编译 Luminol 时对主线应用本仓附带的 2 行补丁 [`patches/s5_ui_render_menu_hud.patch`](patches/s5_ui_render_menu_hud.patch) 即可。
+1. 确保相机卡槽 1 的 SD 卡已安装 **[LumiMod/Luminol](https://github.com/LumiMod/Luminol)**（`S5_DK.BIN`）。
+2. 下载本仓库 [`release/liveph.s5p`](release/liveph.s5p)（可对照 [`release/SHA256SUMS.txt`](release/SHA256SUMS.txt)），复制到 SD 卡 `\MODS\liveph.s5p`。
+3. 在 `\MODS\LIST.TXT` 里新增一行 `liveph.s5p`。
+4. 插回相机开机 → **菜单 → 扳手 → 其他 → Luminol →「格式工厂」**。
 
 ---
 
 ## 三、机内快速上手
 
-### 拍实况照片（推荐流程）
-1. 进入 **Luminol → 格式工厂 → 功能开关**，开启 **「实况照片模式」**（按 `Q` 保存配置）。
-2. 在取景界面直接按相机**红色录制键**，自动录制 3 秒后停止；左侧显示蓝色 **`请按回放键`**。
-3. 按相机 **回放键** → 左侧提示 **`请按播放键`** → 按上键/触屏播放并暂停在想要的瞬间 → 左侧绿色提示 **`选帧后保存`** → 点「保存帧画面」。
-4. 后台立即以黄色进度条自动合成实况照片并输出到 `\LIVE\`；合成期间可直接继续按红键拍下一段，前一段会自动让路续传不中断！
+**拍实况（自动首帧）**
+1. `Luminol → 格式工厂 → 功能开关`，打开 **「实况3秒模式」**（或者取景界面短按 Fn1）。
+2. 按相机**红色录制键**：开始录，3 秒自动停。之后无需操作，后台自动合成并写入 `\LIVE\`（`实况工坊` 里能看到统计与最近结果）。
+3. 想攒着一起做：把 `实况工坊 → 合成时机` 改 **「稍后批量合成」**，拍完随时去 `实况工坊 → 批量合成实况`。
 
-### 给之前拍过的视频补做实况
-1. 进入 **Luminol → 格式工厂 → 实况工坊**，插件会自动扫描卡上最新 16 段视频与对应封面。
-2. 拨盘选择目标视频：
-   - 若右侧已显示对应封面预览，直接点 **「开始合成实况」**；
-   - 若右侧显示灰色「暂无封面」，选中「对应封面JPG」按 `MENU/SET` 即可一键跳转回放保存帧画面。
-
-### 批量补转未转换的 HSP / RW2
-- 进入 **Luminol → 格式工厂 → 图片工坊**，点击 **「补转全部未转图片」**，自动跳过已转文件，一次性将全部未转换的 `.HSP` 和 `.RW2` 后台转换到 `\HEIC\` 与 `\S5M2\`。
+**给已有视频补做实况**
+- `实况工坊 → 选择视频文件` 选好视频 →「开始合成实况」。
+- 自动首帧关闭时还需要先指定 `对应封面JPG`。
 
 ---
 
-## 四、从源码自行编译（开发者）
+## 四、从源码自行编译
 
-1. 克隆上游 [LumiMod/Luminol](https://github.com/LumiMod/Luminol) 仓库并配置 ARM GCC 工具链（详见 Luminol 文档）。
-2. 将本仓库的 [`plugins/fmtfac.c`](plugins/fmtfac.c) 与 [`plugins/fmtfac_shell.h`](plugins/fmtfac_shell.h) 复制到 `Luminol/plugins/` 目录。
-3. *(可选，启用菜单内 208×136 双大图预览)* 在 `Luminol` 根目录应用补丁：
-   ```bash
-   git apply /path/to/Luminol-FormatFactory/patches/s5_ui_render_menu_hud.patch
-   ```
-4. 在 `Luminol` 根目录执行编译与安全审计：
+1. 克隆 [LumiMod/Luminol](https://github.com/LumiMod/Luminol) 并准备 ARM GCC 工具链。
+2. 把本仓库的 `plugins/liveph.c`、`plugins/liveph_inc/`（`jpeg_sw_impl.h`、`mp_pack_impl.h`）与 `plugins/fmtfac_shell.h` 复制到 `Luminol/plugins/`。
+3. 在 Luminol 根目录：
    ```bash
    python3 tools/build_devkit.py --mod-only
    ```
-   编译产物位于 `Luminol/out/mods/fmtfac.s5p`（Gate 3 审计确认 `Zero-FPU=OK`、`Zero-ARM-BLX=OK`、`max_stack <= 1024 B`）。
+   产物在 `Luminol/out/mods/liveph.s5p`（Gate 3 审计：`Zero-FPU=OK`、`Zero-ARM-BLX=OK`、`max_stack 752 B`）。
 
 ---
 
 ## 五、开源协议
 
-本项目基于 **GNU General Public License v3.0（GPL-3.0）** 开源，详见 [`LICENSE`](LICENSE)。
-
-- 你可以自由使用、研究、修改和再分发本项目，任何基于本项目的衍生作品需同样以 GPL-3.0 协议开源并保留原作者署名。
-- 本项目与 Panasonic Corporation 无任何官方关联，请自行承担刷机及使用第三方插件的风险。
+GPL-3.0，详见 [`LICENSE`](LICENSE)。任何基于本项目的衍生作品需同样以 GPL-3.0 开源并保留原作者署名。
